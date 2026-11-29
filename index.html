@@ -3,29 +3,22 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Face Controlled Flappy Bird</title>
+    <title>Face Flappy Bird</title>
     <style>
         body {
             margin: 0;
             overflow: hidden;
             background-color: #000;
             font-family: 'Arial', sans-serif;
-            display: flex;
-            justify-content: center;
-            align-items: center;
-            height: 100vh;
         }
         #gameContainer {
             position: relative;
             width: 100vw;
             height: 100vh;
-            max-width: 600px; /* Mobile aspect ratio */
-            max-height: 900px;
             overflow: hidden;
-            background: #000;
         }
         video {
-            display: none; /* Hide the raw video, we will draw it to canvas */
+            display: none;
         }
         canvas {
             position: absolute;
@@ -34,83 +27,82 @@
             width: 100%;
             height: 100%;
             object-fit: cover;
-            transform: scaleX(-1); /* Mirror the camera */
+            transform: scaleX(-1); /* Mirror the camera like a selfie */
         }
+        /* EXACT UI FROM THE PHOTO */
         #uiLayer {
             position: absolute;
             top: 0;
             left: 0;
             width: 100%;
-            height: 100%;
             pointer-events: none;
             display: flex;
-            flex-direction: column;
-            align-items: center;
-            transform: scaleX(-1); /* Keep UI un-mirrored */
+            justify-content: center;
+            margin-top: 30px;
         }
         #scoreBoard {
-            margin-top: 20px;
             background: white;
-            border-radius: 10px;
-            padding: 0;
+            border-radius: 12px;
+            overflow: hidden;
             text-align: center;
-            box-shadow: 0 4px 8px rgba(0,0,0,0.3);
+            box-shadow: 0 4px 10px rgba(0,0,0,0.5);
+            width: 200px;
         }
         .score-title {
             background: white;
             color: black;
             font-weight: 900;
-            font-size: 24px;
-            padding: 5px 20px;
-            border-radius: 10px 10px 0 0;
+            font-size: 28px;
+            padding: 4px 0;
+            letter-spacing: 1px;
         }
         .score-value {
             background: #5cb85c;
             color: white;
             font-weight: 900;
-            font-size: 36px;
-            padding: 5px 20px;
-            border-radius: 0 0 10px 10px;
+            font-size: 42px;
+            padding: 4px 0;
+            line-height: 1;
         }
+        /* Buttons */
         #startBtn {
             position: absolute;
             top: 50%;
             left: 50%;
             transform: translate(-50%, -50%);
-            padding: 15px 30px;
-            font-size: 24px;
-            font-weight: bold;
-            background: #e74c3c;
-            color: white;
-            border: none;
+            padding: 15px 40px;
+            font-size: 28px;
+            font-weight: 900;
+            background: #f1c40f;
+            color: black;
+            border: 4px solid black;
             border-radius: 10px;
             cursor: pointer;
             z-index: 10;
-            pointer-events: auto;
+            text-transform: uppercase;
+            box-shadow: 0 6px 0 #b38f00;
         }
-        #startBtn:hover {
-            background: #c0392b;
+        #startBtn:active {
+            transform: translate(-50%, -46%);
+            box-shadow: 0 2px 0 #b38f00;
         }
-        #gameOver {
+        #gameOverUI {
             position: absolute;
-            top: 50%;
+            top: 40%;
             left: 50%;
             transform: translate(-50%, -50%);
             color: white;
-            font-size: 40px;
-            font-weight: bold;
-            display: none;
-            text-shadow: 2px 2px 4px #000;
-            z-index: 10;
-            pointer-events: auto;
+            font-size: 50px;
+            font-weight: 900;
             text-align: center;
+            display: none;
+            z-index: 10;
+            text-shadow: 3px 3px 0 #000, -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000;
         }
     </style>
 
-    <!-- MediaPipe Face Detection -->
+    <!-- Google MediaPipe for Face Tracking -->
     <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
-    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js" crossorigin="anonymous"></script>
-    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
     <script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_detection/face_detection.js" crossorigin="anonymous"></script>
 </head>
 <body>
@@ -119,6 +111,7 @@
     <video id="webcam" autoplay playsinline></video>
     <canvas id="gameCanvas"></canvas>
     
+    <!-- Exact UI from image -->
     <div id="uiLayer">
         <div id="scoreBoard">
             <div class="score-title">SCORE</div>
@@ -126,11 +119,8 @@
         </div>
     </div>
 
-    <button id="startBtn">START GAME</button>
-    <div id="gameOver">
-        GAME OVER<br>
-        <button id="startBtn2" style="margin-top:20px; padding: 10px 20px; font-size: 18px; background:#3498db; color:white; border:none; border-radius:5px; cursor:pointer;">Play Again</button>
-    </div>
+    <button id="startBtn">START</button>
+    <div id="gameOverUI">GAME OVER<br><span style="font-size:20px;">Refresh to play again</span></div>
 </div>
 
 <script>
@@ -139,34 +129,27 @@
     const ctx = canvas.getContext('2d');
     const scoreValue = document.getElementById('scoreValue');
     const startBtn = document.getElementById('startBtn');
-    const gameOverScreen = document.getElementById('gameOver');
+    const gameOverUI = document.getElementById('gameOverUI');
 
-    // Game Variables
-    let gameActive = false;
+    let gameState = 'READY'; // READY, PLAYING, GAMEOVER
     let score = 0;
-    let player = { x: 150, y: 300, width: 60, height: 60, faceY: 300 };
     let pipes = [];
     let frameCount = 0;
-    let trackingActive = false;
+    
+    // Player/Face tracking variables
+    let targetX = 0;
+    let targetY = 0;
+    let currentX = 0;
+    let currentY = 0;
+    let isTracking = false;
 
-    // Pipe settings
-    const pipeWidth = 80;
-    const pipeGap = 250;
+    // Game configs
+    const pipeWidth = 70;
+    const pipeGap = 240;
     const pipeSpeed = 4;
-    let pipeSpawnInterval = 100; // frames
+    const birdSize = 34;
 
-    // Offsets to place the "Bird" (or your face) exactly like the photo
-    // In the photo, the bird is offset to the shoulder. We will track the face but draw the bird on the shoulder.
-    const faceOffsetX = -40; 
-    const faceOffsetY = 60;
-
-    // Initialize Canvas Size
-    function resizeCanvas() {
-        canvas.width = video.videoWidth || 600;
-        canvas.height = video.videoHeight || 800;
-    }
-
-    // Set up MediaPipe Face Detection
+    // Set up MediaPipe
     const faceDetection = new FaceDetection({locateFile: (file) => {
         return `https://cdn.jsdelivr.net/npm/@mediapipe/face_detection/${file}`;
     }});
@@ -179,217 +162,250 @@
     faceDetection.onResults((results) => {
         if (results.detections.length > 0) {
             const face = results.detections[0].boundingBox;
-            // Convert normalized coordinates to canvas pixels
-            const centerY = (face.ymin + face.ymax) / 2 * canvas.height;
-            const centerX = (face.xmin + face.xmax) / 2 * canvas.width;
+            // Calculate center of face in pixels
+            const cx = (face.xmin + face.xmax) / 2 * canvas.width;
+            const cy = (face.ymin + face.ymax) / 2 * canvas.height;
             
-            // Map the face Y to the player Y (accounting for video mirroring)
-            // Since canvas is mirrored via CSS, X is flipped, but Y is normal
-            player.faceY = centerY;
-            player.faceX = canvas.width - centerX; // Invert X because camera is mirrored
-            trackingActive = true;
-        } else {
-            trackingActive = false;
+            // Offset the bird to be on the shoulder (like the photo)
+            // Because canvas is mirrored, we adjust X accordingly
+            targetX = (canvas.width - cx) - 40; // Shift left to shoulder
+            targetY = cy + 60; // Shift down to shoulder
+            isTracking = true;
         }
     });
 
-    // Webcam setup
     const camera = new Camera(video, {
         onFrame: async () => {
-            await faceDetection.send({image: video});
+            if (gameState === 'PLAYING' || gameState === 'READY') {
+                await faceDetection.send({image: video});
+            }
         },
         width: 600,
         height: 800
     });
 
-    // Start Game Logic
-    function startGame() {
-        startBtn.style.display = 'none';
-        gameOverScreen.style.display = 'none';
-        score = 0;
-        scoreValue.innerText = "0000";
-        pipes = [];
-        frameCount = 0;
-        gameActive = true;
-        camera.start();
-        
-        // Resize after camera starts
-        video.addEventListener('loadedmetadata', () => {
-            resizeCanvas();
-            gameLoop();
-        });
-    }
+    // --- DRAWING FUNCTIONS (NO IMAGES NEEDED, ALL CODED) ---
 
-    startBtn.addEventListener('click', startGame);
-    document.getElementById('startBtn2').addEventListener('click', startGame);
-
-    // Draw Functions
     function drawVideo() {
         if (video.readyState >= 2) {
-            // Draw the video onto the canvas (as background)
             ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
         }
     }
 
-    function drawBird() {
-        // In your photo, you have a pixel-art bird. 
-        // We will draw a stylized placeholder here. Replace with ctx.drawImage(birdImg, ...) if you have the image.
+    // Draws the literal Flappy Bird sprite
+    function drawFlappyBird(x, y) {
+        ctx.save();
+        ctx.translate(x, y);
         
-        // Draw a glowing circle where the face is to show tracking
-        ctx.beginPath();
-        ctx.arc(player.faceX, player.faceY, 40, 0, Math.PI * 2);
-        ctx.strokeStyle = trackingActive ? '#00FF00' : '#FF0000';
-        ctx.lineWidth = 4;
-        ctx.stroke();
-
-        // Draw the "Bird" on the shoulder (offset from face)
-        let birdX = player.faceX + faceOffsetX;
-        let birdY = player.faceY + faceOffsetY;
-
-        // Placeholder for the bird sprite (Mario-style mushroom)
-        ctx.fillStyle = '#FF0000';
-        ctx.fillRect(birdX, birdY, 30, 30);
-        ctx.fillStyle = '#FFFFFF';
-        ctx.fillRect(birdX + 5, birdY + 5, 10, 10); // Eye
+        // Body (Yellow)
+        ctx.fillStyle = '#fce116';
+        ctx.fillRect(6, 0, 18, 4);
+        ctx.fillRect(2, 4, 26, 20);
+        ctx.fillRect(6, 24, 18, 4);
+        
+        // White Belly
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(6, 16, 12, 8);
+        
+        // Wing
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 10, 10, 10);
         ctx.fillStyle = '#000000';
-        ctx.fillRect(birdX + 8, birdY + 8, 4, 4); // Pupil
+        ctx.strokeStyle = '#000';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(0, 10, 10, 10);
+
+        // Eye
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(16, 4, 10, 10);
+        ctx.fillStyle = '#000000';
+        ctx.fillRect(20, 6, 4, 4);
+
+        // Beak (Orange/Red)
+        ctx.fillStyle = '#f3630f';
+        ctx.fillRect(28, 10, 10, 6);
+        ctx.fillStyle = '#b83d00';
+        ctx.fillRect(28, 16, 10, 4);
+
+        // Outline (Black)
+        ctx.strokeStyle = '#000000';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(2, 4, 26, 20);
+        
+        // Eye Outline
+        ctx.strokeRect(16, 4, 10, 10);
+
+        ctx.restore();
     }
 
-    function drawPipes() {
-        for (let pipe of pipes) {
-            // Top Pipe
-            ctx.fillStyle = '#D29B73'; // Copper pipe color from photo
-            ctx.fillRect(pipe.x, 0, pipeWidth, pipe.topHeight);
-            
-            // Pipe Rim
-            ctx.fillStyle = '#A86F48';
-            ctx.fillRect(pipe.x - 5, pipe.topHeight - 30, pipeWidth + 10, 30);
-            
-            // Bottom Pipe
-            let bottomY = pipe.topHeight + pipeGap;
-            ctx.fillStyle = '#D29B73';
-            ctx.fillRect(pipe.x, bottomY, pipeWidth, canvas.height - bottomY);
-            
-            // Pipe Rim
-            ctx.fillStyle = '#A86F48';
-            ctx.fillRect(pipe.x - 5, bottomY, pipeWidth + 10, 30);
+    // Draws classic green Mario pipes
+    function drawPipe(x, topHeight, bottomY) {
+        ctx.save();
+        
+        // --- TOP PIPE ---
+        ctx.fillStyle = '#73bf2e';
+        ctx.fillRect(x, 0, pipeWidth, topHeight - 30);
+        
+        // Top Pipe Rim
+        ctx.fillRect(x - 4, topHeight - 30, pipeWidth + 8, 30);
+        
+        // Highlight
+        ctx.fillStyle = '#9ce659';
+        ctx.fillRect(x + 5, 0, 10, topHeight - 30);
+        ctx.fillRect(x + 1, topHeight - 30, 10, 30);
 
-            // Dark borders
-            ctx.strokeStyle = '#5A3A22';
-            ctx.lineWidth = 3;
-            ctx.strokeRect(pipe.x, 0, pipeWidth, pipe.topHeight);
-            ctx.strokeRect(pipe.x, bottomY, pipeWidth, canvas.height - bottomY);
-        }
+        // Shadows/Borders
+        ctx.fillStyle = '#558022';
+        ctx.fillRect(x + pipeWidth - 10, 0, 10, topHeight - 30);
+        ctx.fillRect(x + pipeWidth - 4, topHeight - 30, 12, 30);
+
+        // Outlines
+        ctx.strokeStyle = '#000';
+        ctx.lineWidth = 3;
+        ctx.strokeRect(x, -10, pipeWidth, topHeight + 10);
+        ctx.strokeRect(x - 4, topHeight - 30, pipeWidth + 8, 30);
+
+        // --- BOTTOM PIPE ---
+        ctx.fillStyle = '#73bf2e';
+        ctx.fillRect(x, bottomY + 30, pipeWidth, canvas.height - bottomY);
+        
+        // Bottom Pipe Rim
+        ctx.fillRect(x - 4, bottomY, pipeWidth + 8, 30);
+        
+        // Highlight
+        ctx.fillStyle = '#9ce659';
+        ctx.fillRect(x + 5, bottomY + 30, 10, canvas.height);
+        ctx.fillRect(x + 1, bottomY, 10, 30);
+
+        // Shadows/Borders
+        ctx.fillStyle = '#558022';
+        ctx.fillRect(x + pipeWidth - 10, bottomY + 30, 10, canvas.height);
+        ctx.fillRect(x + pipeWidth - 4, bottomY, 12, 30);
+
+        // Outlines
+        ctx.strokeStyle = '#000';
+        ctx.lineWidth = 3;
+        ctx.strokeRect(x, bottomY + 30, pipeWidth, canvas.height);
+        ctx.strokeRect(x - 4, bottomY, pipeWidth + 8, 30);
+
+        ctx.restore();
     }
 
-    // Update Logic
+    // --- GAME LOGIC ---
+    
     function update() {
-        if (!gameActive) return;
+        if (gameState !== 'PLAYING' || !isTracking) return;
+
+        // Smoothly lerp player position (to prevent jitter)
+        currentX += (targetX - currentX) * 0.3;
+        currentY += (targetY - currentY) * 0.3;
 
         // Spawn Pipes
-        if (frameCount % pipeSpawnInterval === 0) {
+        if (frameCount % 90 === 0) {
             let minHeight = 100;
             let maxHeight = canvas.height - pipeGap - 100;
             let topHeight = Math.floor(Math.random() * (maxHeight - minHeight + 1)) + minHeight;
             pipes.push({ x: canvas.width, topHeight: topHeight, passed: false });
         }
 
-        // Move Pipes
+        // Move and check pipes
         for (let i = pipes.length - 1; i >= 0; i--) {
             pipes[i].x -= pipeSpeed;
 
-            // Score check
-            if (!pipes[i].passed && pipes[i].x + pipeWidth < player.faceX) {
+            // Score
+            if (!pipes[i].passed && pipes[i].x + pipeWidth < currentX) {
                 pipes[i].passed = true;
                 score++;
                 scoreValue.innerText = score.toString().padStart(4, '0');
             }
 
-            // Remove off-screen pipes
+            // Remove offscreen
             if (pipes[i].x + pipeWidth < 0) {
                 pipes.splice(i, 1);
             }
 
-            // Collision Detection
-            if (trackingActive) {
-                // Check collision for the bird sprite position
-                let birdX = player.faceX + faceOffsetX;
-                let birdY = player.faceY + faceOffsetY;
-                let birdRadius = 15; // Approximate radius of the bird
+            // Collision Detection (approximate bird hitbox)
+            let birdLeft = currentX;
+            let birdRight = currentX + birdSize;
+            let birdTop = currentY;
+            let birdBottom = currentY + birdSize;
 
-                // Top pipe collision
-                if (birdX + birdRadius > pipes[i].x && birdX - birdRadius < pipes[i].x + pipeWidth) {
-                    if (birdY - birdRadius < pipes[i].topHeight) {
-                        gameOver();
-                    }
-                    // Bottom pipe collision
-                    let bottomY = pipes[i].topHeight + pipeGap;
-                    if (birdY + birdRadius > bottomY) {
-                        gameOver();
-                    }
-                }
+            // Check X overlap
+            if (birdRight > pipes[i].x + 5 && birdLeft < pipes[i].x + pipeWidth - 5) {
+                // Hit top pipe
+                if (birdTop < pipes[i].topHeight) gameOver();
+                // Hit bottom pipe
+                if (birdBottom > pipes[i].topHeight + pipeGap) gameOver();
             }
         }
+
+        // Hit ceiling/floor
+        if (currentY < -20 || currentY > canvas.height) gameOver();
 
         frameCount++;
     }
 
     function gameOver() {
-        gameActive = false;
-        gameOverScreen.style.display = 'block';
+        gameState = 'GAMEOVER';
+        gameOverUI.style.display = 'block';
+        startBtn.style.display = 'none';
     }
 
-    // Main Loop
     function gameLoop() {
-        if (!gameActive) {
-            // Even if game over, keep drawing video so it doesn't freeze
-            if (video.readyState >= 2) drawVideo();
-            drawPipes();
-            drawBird();
-            requestAnimationFrame(gameLoop);
-            return;
-        }
-
         drawVideo();
         
-        if (trackingActive) {
+        if (gameState === 'PLAYING') {
             update();
         }
-        
-        drawPipes();
-        drawBird();
+
+        // Draw pipes
+        for (let pipe of pipes) {
+            drawPipe(pipe.x, pipe.topHeight, pipe.topHeight + pipeGap);
+        }
+
+        // Draw Bird on shoulder
+        if (isTracking) {
+            drawFlappyBird(currentX, currentY);
+        } else {
+            // Loading state
+            ctx.fillStyle = 'white';
+            ctx.font = '20px Arial';
+            ctx.textAlign = 'center';
+            ctx.fillText("Waiting for face...", canvas.width/2, canvas.height/2);
+        }
 
         requestAnimationFrame(gameLoop);
     }
 
-    // Start the initial render loop so the user sees themselves before starting
-    function initialRender() {
-        if (video.readyState >= 2) {
-            canvas.width = video.videoWidth;
-            canvas.height = video.videoHeight;
-            drawVideo();
-        }
-        requestAnimationFrame(initialRender);
-    }
+    // --- INIT ---
 
-    // Initialize camera on load just for the preview
-    async function initCamera() {
+    startBtn.addEventListener('click', () => {
+        startBtn.style.display = 'none';
+        gameState = 'PLAYING';
+        score = 0;
+        scoreValue.innerText = "0000";
+        pipes = [];
+        frameCount = 0;
+    });
+
+    async function init() {
         try {
             const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' } });
             video.srcObject = stream;
-            video.play();
+            await video.play();
             
             video.addEventListener('loadedmetadata', () => {
                 canvas.width = video.videoWidth;
                 canvas.height = video.videoHeight;
-                initialRender();
+                camera.start();
+                gameLoop();
             });
-        } catch (err) {
-            alert("Please allow camera access to play this game!");
+        } catch (e) {
+            alert("Please allow camera access for this to work.");
         }
     }
 
-    initCamera();
+    init();
 
 </script>
 </body>
