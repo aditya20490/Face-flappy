@@ -1,17 +1,39 @@
-import {
-  FaceLandmarker,
-  FilesetResolver,
-} from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
+/* ---------- Face library loader (with fallback CDN) ---------- */
+const VISION_VER = "0.10.14";
+const CDNS = [
+  `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${VISION_VER}`,
+  `https://unpkg.com/@mediapipe/tasks-vision@${VISION_VER}`,
+];
+const MODEL_URL =
+  "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task";
+let FaceLandmarker = null, FilesetResolver = null, cdnBase = CDNS[0];
+
+async function loadVision() {
+  if (FaceLandmarker) return;
+  let lastErr;
+  for (const base of CDNS) {
+    try {
+      const m = await import(`${base}/vision_bundle.mjs`);
+      FaceLandmarker = m.FaceLandmarker;
+      FilesetResolver = m.FilesetResolver;
+      cdnBase = base;
+      return;
+    } catch (e) {
+      lastErr = e;
+      console.warn("CDN failed", base, e);
+    }
+  }
+  throw new Error("Could not load face library. Check internet. " + (lastErr && lastErr.message ? lastErr.message : ""));
+}
 
 /* ---------- Setup ---------- */
-const W = 480, H = 720;
+const H = 720;          // logical height, width adapts to the screen
+let W = 480;            // logical width (set in resize)
+let scale = 1;          // logical -> real pixels
 const canvas = document.getElementById("game");
 const ctx = canvas.getContext("2d");
-canvas.width = W;
-canvas.height = H;
 
 const video = document.getElementById("cam");
-const dotEl = document.getElementById("dot");
 const warnEl = document.getElementById("warn");
 const menuEl = document.getElementById("menu");
 const overEl = document.getElementById("over");
@@ -69,28 +91,45 @@ let noseX = 0.5;
 let faceSeen = false;
 let lastSeenAt = 0;
 
-async function initCamera() {
-  statusEl.textContent = "Loading face model...";
-  const fileset = await FilesetResolver.forVisionTasks(
-    "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm"
-  );
-  landmarker = await FaceLandmarker.createFromOptions(fileset, {
-    baseOptions: {
-      modelAssetPath:
-        "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task",
-      delegate: "GPU",
-    },
+let usingGPU = true;
+function makeLandmarker(fileset, delegate) {
+  return FaceLandmarker.createFromOptions(fileset, {
+    baseOptions: { modelAssetPath: MODEL_URL, delegate },
     runningMode: "VIDEO",
     numFaces: 1,
   });
+}
+
+async function initCamera() {
+  statusEl.textContent = "Loading face library...";
+  await loadVision();
+
+  statusEl.textContent = "Loading face model...";
+  const fileset = await FilesetResolver.forVisionTasks(`${cdnBase}/wasm`);
+  try {
+    landmarker = await makeLandmarker(fileset, "GPU");
+    usingGPU = true;
+  } catch (e) {
+    console.warn("GPU failed, switching to CPU", e);
+    landmarker = await makeLandmarker(fileset, "CPU");
+    usingGPU = false;
+  }
 
   statusEl.textContent = "Allow camera access...";
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    throw new Error("Camera not available here. Open the https link in Chrome.");
+  }
   const stream = await navigator.mediaDevices.getUserMedia({
-    video: { width: 640, height: 480, facingMode: "user" },
+    video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: "user" },
     audio: false,
   });
   video.srcObject = stream;
-  await new Promise((res) => (video.onloadeddata = res));
+  const loaded = new Promise((res) => {
+    if (video.readyState >= 2) res();
+    else video.onloadeddata = () => res();
+  });
+  try { await video.play(); } catch (e) { console.warn("play()", e); }
+  await loaded;
   camReady = true;
   statusEl.textContent = "";
 }
@@ -99,15 +138,30 @@ function track(now) {
   if (!camReady || video.readyState < 2) return;
   if (video.currentTime === lastVideoTime) return;
   lastVideoTime = video.currentTime;
-  const res = landmarker.detectForVideo(video, now);
+  let res;
+  try {
+    res = landmarker.detectForVideo(video, now);
+  } catch (e) {
+    console.warn("detect failed", e);
+    if (usingGPU) {
+      usingGPU = false;
+      const lm = landmarker;
+      landmarker = null;
+      camReady = false;
+      FilesetResolver.forVisionTasks(`${cdnBase}/wasm`)
+        .then((fs) => makeLandmarker(fs, "CPU"))
+        .then((n) => { landmarker = n; camReady = true; })
+        .catch((err) => { statusEl.textContent = "Face tracking failed: " + err.message; });
+      try { lm.close(); } catch (_) {}
+    }
+    return;
+  }
   if (res.faceLandmarks && res.faceLandmarks.length) {
     const nose = res.faceLandmarks[0][1]; // nose tip
     noseY = nose.y;
     noseX = nose.x;
     faceSeen = true;
     lastSeenAt = now;
-    dotEl.style.left = (1 - noseX) * 100 + "%";
-    dotEl.style.top = noseY * 100 + "%";
   } else if (now - lastSeenAt > 400) {
     faceSeen = false;
   }
@@ -127,11 +181,18 @@ let sinceSpawn = 0;
 let nextSpacing = 300;
 let recentGaps = [];
 let cfg = MODES.easy;
-let clouds = Array.from({ length: 6 }, () => ({
-  x: Math.random() * W,
-  y: Math.random() * 300,
-  s: 0.6 + Math.random() * 0.9,
-}));
+
+function resize() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const cw = window.innerWidth, ch = window.innerHeight;
+  canvas.width = Math.round(cw * dpr);
+  canvas.height = Math.round(ch * dpr);
+  W = (cw / ch) * H;
+  scale = canvas.height / H;
+  bird.x = Math.max(70, W * 0.2);
+}
+window.addEventListener("resize", resize);
+resize();
 
 const rand = (a, b) => a + Math.random() * (b - a);
 
@@ -182,7 +243,7 @@ function spawnPipe() {
   const moving = Math.random() < cfg.movingChance;
   pipes.push({
     x: W + 40,
-    w: rand(64, 84),
+    w: Math.min(rand(64, 84), W * 0.2),
     base: center,
     gap,
     lo,
@@ -271,10 +332,6 @@ function update(dt, now) {
     pipes = pipes.filter((p) => p.x + p.w > -20);
   }
 
-  for (const c of clouds) {
-    c.x -= 12 * c.s * dt;
-    if (c.x < -100) { c.x = W + 60; c.y = Math.random() * 300; }
-  }
 }
 
 function gameOver() {
@@ -289,89 +346,75 @@ function gameOver() {
 }
 
 /* ---------- Draw ---------- */
-function drawBackground() {
-  const g = ctx.createLinearGradient(0, 0, 0, H);
-  g.addColorStop(0, "#4fb6e8");
-  g.addColorStop(1, "#b9e8f5");
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, W, H);
-
-  ctx.fillStyle = "rgba(255,255,255,0.85)";
-  for (const c of clouds) {
-    ctx.beginPath();
-    ctx.arc(c.x, c.y, 22 * c.s, 0, Math.PI * 2);
-    ctx.arc(c.x + 25 * c.s, c.y + 5, 28 * c.s, 0, Math.PI * 2);
-    ctx.arc(c.x + 52 * c.s, c.y, 20 * c.s, 0, Math.PI * 2);
-    ctx.fill();
-  }
+// original pixel-art bird, built once on a tiny canvas then scaled up crisp
+const SPRITE = [
+  "....KK........",
+  "...KRRK.......",
+  "..KKKBBBBKK...",
+  ".KBBBBBBBBBBK.",
+  ".KBBBBBBKWPWK.",
+  "KTKBBBBBBWWWKG",
+  "KTTKLLBBBBBKGG",
+  ".KKKLLLBBBBKG.",
+  "..KKKLLLLLLK..",
+  "....KKKKKKK...",
+  ".....O..O.....",
+];
+const PAL = {
+  K: "#14213d", B: "#2f7bf0", L: "#8fc7ff", W: "#f0f8ff", P: "#000000",
+  G: "#4a4e5a", T: "#1c4fb0", R: "#ff4f6d", O: "#ff8a3d",
+};
+const birdImg = document.createElement("canvas");
+birdImg.width = 14;
+birdImg.height = 11;
+{
+  const bc = birdImg.getContext("2d");
+  SPRITE.forEach((row, y) => {
+    [...row].forEach((ch, x) => {
+      if (PAL[ch]) { bc.fillStyle = PAL[ch]; bc.fillRect(x, y, 1, 1); }
+    });
+  });
 }
 
 function drawPipe(p) {
   const c = pipeCenter(p);
   const top = c - p.gap / 2;
   const bot = c + p.gap / 2;
-  const color = p.moving ? ["#c0392b", "#e74c3c"] : ["#2e8b2e", "#5fd35f"];
+  // copper pipes, hot-pink ones are the moving ones
+  const col = p.moving ? ["#8e2f5a", "#f0609a"] : ["#b5663a", "#ff9c80"];
 
   const grad = ctx.createLinearGradient(p.x, 0, p.x + p.w, 0);
-  grad.addColorStop(0, color[0]);
-  grad.addColorStop(0.5, color[1]);
-  grad.addColorStop(1, color[0]);
+  grad.addColorStop(0, col[0]);
+  grad.addColorStop(0.45, col[1]);
+  grad.addColorStop(1, col[0]);
   ctx.fillStyle = grad;
-  ctx.strokeStyle = "#1b3a1b";
+  ctx.strokeStyle = "#4b3b63";
   ctx.lineWidth = 3;
 
-  ctx.fillRect(p.x, 0, p.w, top - 24);
-  ctx.strokeRect(p.x, 0, p.w, top - 24);
-  ctx.fillRect(p.x - 6, top - 24, p.w + 12, 24);
-  ctx.strokeRect(p.x - 6, top - 24, p.w + 12, 24);
+  const capH = 30;
+  const capX = p.x - 7;
+  const capW = p.w + 14;
 
-  ctx.fillRect(p.x, bot + 24, p.w, H - bot - 24);
-  ctx.strokeRect(p.x, bot + 24, p.w, H - bot - 24);
-  ctx.fillRect(p.x - 6, bot, p.w + 12, 24);
-  ctx.strokeRect(p.x - 6, bot, p.w + 12, 24);
+  // top pipe + cap
+  ctx.fillRect(p.x, -10, p.w, top - capH + 10);
+  ctx.strokeRect(p.x, -10, p.w, top - capH + 10);
+  ctx.fillRect(capX, top - capH, capW, capH);
+  ctx.strokeRect(capX, top - capH, capW, capH);
+
+  // bottom pipe + cap
+  ctx.fillRect(p.x, bot + capH, p.w, H - bot - capH + 10);
+  ctx.strokeRect(p.x, bot + capH, p.w, H - bot - capH + 10);
+  ctx.fillRect(capX, bot, capW, capH);
+  ctx.strokeRect(capX, bot, capW, capH);
 }
 
 function drawBird() {
+  const px = 3.4; // size of one sprite pixel
   ctx.save();
   ctx.translate(bird.x, bird.y);
   ctx.rotate(bird.tilt);
-
-  ctx.fillStyle = "#ffd23f";
-  ctx.strokeStyle = "#3a2a00";
-  ctx.lineWidth = 2.5;
-  ctx.beginPath();
-  ctx.ellipse(0, 0, bird.r + 3, bird.r, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
-
-  // wing
-  ctx.fillStyle = "#f5a623";
-  ctx.beginPath();
-  ctx.ellipse(-5, 4, 9, 6, -0.3, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
-
-  // eye
-  ctx.fillStyle = "#fff";
-  ctx.beginPath();
-  ctx.arc(8, -6, 6, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
-  ctx.fillStyle = "#000";
-  ctx.beginPath();
-  ctx.arc(10, -6, 2.5, 0, Math.PI * 2);
-  ctx.fill();
-
-  // beak
-  ctx.fillStyle = "#ff6b35";
-  ctx.beginPath();
-  ctx.moveTo(14, 0);
-  ctx.lineTo(26, 3);
-  ctx.lineTo(14, 8);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
-
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(birdImg, -7 * px, -5.5 * px, 14 * px, 11 * px);
   ctx.restore();
 }
 
@@ -379,14 +422,18 @@ function drawText(txt, y, size = 28, color = "#fff") {
   ctx.font = `bold ${size}px system-ui, sans-serif`;
   ctx.textAlign = "center";
   ctx.lineWidth = 6;
-  ctx.strokeStyle = "rgba(0,0,0,0.6)";
+  ctx.lineJoin = "round";
+  ctx.strokeStyle = "rgba(0,0,0,0.65)";
   ctx.strokeText(txt, W / 2, y);
   ctx.fillStyle = color;
   ctx.fillText(txt, W / 2, y);
 }
 
 function draw() {
-  drawBackground();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.setTransform(scale, 0, 0, scale, 0, 0);
+
   for (const p of pipes) drawPipe(p);
   if (state !== "menu") drawBird();
 
@@ -416,14 +463,22 @@ function frame(now) {
 requestAnimationFrame(frame);
 
 /* ---------- Buttons ---------- */
-document.getElementById("playBtn").addEventListener("click", async () => {
+const playBtn = document.getElementById("playBtn");
+playBtn.addEventListener("click", async () => {
+  playBtn.disabled = true;
   try {
     if (!camReady) await initCamera();
   } catch (e) {
     console.error(e);
-    statusEl.textContent = "Camera/model failed: " + (e.message || e);
+    let msg = e && e.message ? e.message : String(e);
+    if (e && e.name === "NotAllowedError") msg = "Camera blocked. Tap the lock icon in the address bar and allow camera, then reload.";
+    else if (e && e.name === "NotFoundError") msg = "No camera found on this device.";
+    else if (e && e.name === "NotReadableError") msg = "Camera is being used by another app. Close it and try again.";
+    statusEl.textContent = "Error: " + msg;
+    playBtn.disabled = false;
     return;
   }
+  playBtn.disabled = false;
   menuEl.classList.add("hidden");
   calSamples = [];
   setState("calibrating");
@@ -440,4 +495,11 @@ document.getElementById("menuBtn").addEventListener("click", () => {
   menuEl.classList.remove("hidden");
   pipes = [];
   setState("menu");
+});
+
+document.getElementById("fsBtn").addEventListener("click", () => {
+  try {
+    if (document.fullscreenElement) document.exitFullscreen();
+    else document.documentElement.requestFullscreen();
+  } catch (e) { console.warn(e); }
 });
