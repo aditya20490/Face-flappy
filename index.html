@@ -2,48 +2,44 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>Face Flappy</title>
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-  <div id="wrap">
-    <canvas id="game"></canvas>
+  <video id="cam" autoplay playsinline muted></video>
+  <canvas id="game"></canvas>
 
-    <div id="camBox">
-      <video id="cam" autoplay playsinline muted></video>
-      <div id="dot"></div>
-    </div>
-    <div id="warn" class="hidden">Face lost! Look at the camera</div>
+  <button id="fsBtn" aria-label="Fullscreen">&#x26F6;</button>
+  <div id="warn" class="hidden">Face lost! Look at the camera</div>
 
-    <div id="menu" class="overlay">
-      <h1>Face Flappy</h1>
-      <p class="sub">Move your head up and down to fly</p>
+  <div id="menu" class="overlay">
+    <h1>Face Flappy</h1>
+    <p class="sub">Move your head up and down to fly</p>
 
-      <div class="modes">
-        <button class="mode" data-mode="easy">Easy</button>
-        <button class="mode" data-mode="hard">Hard</button>
-        <button class="mode" data-mode="extreme">Extreme</button>
-      </div>
-
-      <label class="sens">
-        Sensitivity
-        <input type="range" id="sens" min="0.5" max="2" step="0.1" value="1" />
-        <span id="sensVal">1.0</span>
-      </label>
-
-      <button id="playBtn" class="big">Play</button>
-      <p id="status" class="status"></p>
-      <p class="tip">Tip: sit still, face the camera, good light. Look straight when it calibrates.</p>
+    <div class="modes">
+      <button class="mode" data-mode="easy">Easy</button>
+      <button class="mode" data-mode="hard">Hard</button>
+      <button class="mode" data-mode="extreme">Extreme</button>
     </div>
 
-    <div id="over" class="overlay hidden">
-      <h1>Game Over</h1>
-      <p class="score">Score: <b id="finalScore">0</b></p>
-      <p class="score">Best (<span id="modeName"></span>): <b id="bestScore">0</b></p>
-      <button id="retryBtn" class="big">Play Again</button>
-      <button id="menuBtn">Menu</button>
-    </div>
+    <label class="sens">
+      Sensitivity
+      <input type="range" id="sens" min="0.5" max="2" step="0.1" value="1" />
+      <span id="sensVal">1.0</span>
+    </label>
+
+    <button id="playBtn" class="big">Play</button>
+    <p id="status" class="status"></p>
+    <p class="tip">Tip: face the camera, good light. Look straight when it calibrates.</p>
+  </div>
+
+  <div id="over" class="overlay hidden">
+    <h1>Game Over</h1>
+    <p class="score">Score: <b id="finalScore">0</b></p>
+    <p class="score">Best (<span id="modeName"></span>): <b id="bestScore">0</b></p>
+    <button id="retryBtn" class="big">Play Again</button>
+    <button id="menuBtn">Menu</button>
   </div>
 
   <script type="module" src="script.js"></script>
